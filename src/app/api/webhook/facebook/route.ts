@@ -47,13 +47,13 @@ export async function POST(req: NextRequest) {
           const text = event?.message?.text ?? event?.postback?.title ?? "";
           if (event?.message?.is_echo) continue;
 
-          const session = getOrCreateSession("facebook", psid);
+          const session = await getOrCreateSession("facebook", psid);
           const isFirst = session.messages.length === 0;
           session.messages.push({ role: "user", text, ts: Date.now() });
 
           const turn = isFirst && !text ? await greeting(session) : await processMessage(session, text || "");
           for (const r of turn.replies) session.messages.push({ role: "assistant", text: r, ts: Date.now() });
-          saveSession(session);
+          await saveSession(session);
 
           await sendFacebook(psid, turn);
         }

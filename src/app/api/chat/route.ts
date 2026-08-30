@@ -25,10 +25,10 @@ export async function POST(req: NextRequest) {
   }
 
   if (body.reset) {
-    resetSession("web", sessionId);
+    await resetSession("web", sessionId);
   }
 
-  const session = getOrCreateSession("web", sessionId);
+  const session = await getOrCreateSession("web", sessionId);
 
   let turn: AgentTurn;
   if (body.init || (session.messages.length === 0 && !body.message)) {
@@ -45,7 +45,7 @@ export async function POST(req: NextRequest) {
   for (const r of turn.replies) {
     session.messages.push({ role: "assistant", text: r, ts: Date.now() });
   }
-  saveSession(session);
+  await saveSession(session);
 
   return NextResponse.json(turn);
 }

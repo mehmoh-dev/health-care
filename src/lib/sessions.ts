@@ -1,36 +1,25 @@
 import type { Channel, Session } from "./types";
+import { dbEnabled, ensureSchema, sql } from "./db";
 
 /**
- * In-memory session store keyed by a channel-scoped id (e.g. a web
- * session id, a WhatsApp phone number, or a Facebook PSID).
+ * Conversation session store, keyed by a channel-scoped id (web session id,
+ * WhatsApp phone number, or Facebook PSID).
  *
- * For a hackathon/demo this keeps conversation state without extra
- * infrastructure. For production behind multiple instances, back this
- * with Redis or a database using the same get/set interface.
+ * - With DATABASE_URL set, sessions persist in Neon Postgres so chat state is
+ *   shared across serverless instances (required for Vercel).
+ * - Otherwise an in-memory Map is used (fine for a single local process).
  */
 
-const sessions = new Map<string, Session>();
-
-// Basic TTL cleanup so memory doesn't grow unbounded.
 const TTL_MS = 1000 * 60 * 60 * 6; // 6 hours
+const mem = new Map<string, Session>();
 
 function key(channel: Channel, id: string): string {
   return `${channel}:${id}`;
 }
 
-export function getSession(channel: Channel, id: string): Session | undefined {
-  const s = sessions.get(key(channel, id));
-  if (!s) return undefined;
-  if (Date.now() - s.updatedAt > TTL_MS) {
-    sessions.delete(key(channel, id));
-    return undefined;
-  }
-  return s;
-}
-
-export function createSession(channel: Channel, id: string): Session {
+function blank(channel: Channel, id: string): Session {
   const now = Date.now();
-  const s: Session = {
+  return {
     id,
     channel,
     stage: "greeting",
@@ -45,20 +34,79 @@ export function createSession(channel: Channel, id: string): Session {
     offeredLocations: [],
     offeredSlots: [],
   };
-  sessions.set(key(channel, id), s);
+}
+
+export async function getSession(channel: Channel, id: string): Promise<Session | undefined> {
+  const k = key(channel, id);
+  if (dbEnabled()) {
+    try {
+      await ensureSchema();
+      const rows = (await sql()`SELECT data, updated_at FROM sessions WHERE id = ${k}`) as {
+        data: Session;
+        updated_at: number;
+      }[];
+      if (!rows.length) return undefined;
+      if (Date.now() - Number(rows[0].updated_at) > TTL_MS) {
+        await sql()`DELETE FROM sessions WHERE id = ${k}`;
+        return undefined;
+      }
+      return rows[0].data;
+    } catch (err) {
+      console.error("[sessions] getSession failed:", (err as Error).message);
+      return undefined;
+    }
+  }
+  const s = mem.get(k);
+  if (!s) return undefined;
+  if (Date.now() - s.updatedAt > TTL_MS) {
+    mem.delete(k);
+    return undefined;
+  }
   return s;
 }
 
-export function getOrCreateSession(channel: Channel, id: string): Session {
-  return getSession(channel, id) ?? createSession(channel, id);
+export async function createSession(channel: Channel, id: string): Promise<Session> {
+  const s = blank(channel, id);
+  await persist(s);
+  return s;
 }
 
-export function saveSession(session: Session): void {
+export async function getOrCreateSession(channel: Channel, id: string): Promise<Session> {
+  return (await getSession(channel, id)) ?? (await createSession(channel, id));
+}
+
+export async function saveSession(session: Session): Promise<void> {
   session.updatedAt = Date.now();
-  sessions.set(key(session.channel, session.id), session);
+  await persist(session);
 }
 
-export function resetSession(channel: Channel, id: string): Session {
-  sessions.delete(key(channel, id));
+export async function resetSession(channel: Channel, id: string): Promise<Session> {
+  const k = key(channel, id);
+  if (dbEnabled()) {
+    try {
+      await ensureSchema();
+      await sql()`DELETE FROM sessions WHERE id = ${k}`;
+    } catch (err) {
+      console.error("[sessions] resetSession failed:", (err as Error).message);
+    }
+  } else {
+    mem.delete(k);
+  }
   return createSession(channel, id);
+}
+
+async function persist(session: Session): Promise<void> {
+  const k = key(session.channel, session.id);
+  if (dbEnabled()) {
+    try {
+      await ensureSchema();
+      await sql()`INSERT INTO sessions (id, updated_at, data)
+        VALUES (${k}, ${session.updatedAt}, ${JSON.stringify(session)}::jsonb)
+        ON CONFLICT (id) DO UPDATE SET updated_at = EXCLUDED.updated_at, data = EXCLUDED.data`;
+    } catch (err) {
+      console.error("[sessions] persist failed:", (err as Error).message);
+    }
+  } else {
+    mem.set(k, session);
+  }
 }

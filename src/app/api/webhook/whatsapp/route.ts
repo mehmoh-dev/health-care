@@ -49,13 +49,13 @@ export async function POST(req: NextRequest) {
           const text = msg?.text?.body ?? msg?.button?.text ?? msg?.interactive?.list_reply?.title ?? "";
           if (!from) continue;
 
-          const session = getOrCreateSession("whatsapp", from);
+          const session = await getOrCreateSession("whatsapp", from);
           const isFirst = session.messages.length === 0;
           session.messages.push({ role: "user", text, ts: Date.now() });
 
           const turn = isFirst && !text ? await greeting(session) : await processMessage(session, text || "");
           for (const r of turn.replies) session.messages.push({ role: "assistant", text: r, ts: Date.now() });
-          saveSession(session);
+          await saveSession(session);
 
           await sendWhatsApp(from, turn);
         }
