@@ -487,8 +487,8 @@ async function bookAppointment(session: Session, slotId: string): Promise<Appoin
     emailSent: false,
   };
 
-  await saveAppointment(appt);
-
+  // Send the confirmation first so the persisted record reflects the real
+  // email status (previously it was always saved as false).
   try {
     appt.emailSent = await sendConfirmationEmail(appt);
   } catch (err) {
@@ -496,6 +496,7 @@ async function bookAppointment(session: Session, slotId: string): Promise<Appoin
     appt.emailSent = false;
   }
 
+  await saveAppointment(appt);
   return appt;
 }
 

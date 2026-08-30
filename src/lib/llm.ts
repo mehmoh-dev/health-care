@@ -138,9 +138,9 @@ function normalize(obj: any): LlmAnalysis {
 // ---------------------------------------------------------------------------
 
 async function geminiText(system: string, userPrompt: string, temperature: number): Promise<string | null> {
-  const model = process.env.GEMINI_MODEL || "gemini-1.5-flash";
+  const model = process.env.GEMINI_MODEL || "gemini-2.5-flash";
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${process.env.GEMINI_API_KEY}`;
-  const res = await fetch(url, {
+  const res = await fetchWithTimeout(url, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
@@ -155,9 +155,9 @@ async function geminiText(system: string, userPrompt: string, temperature: numbe
 }
 
 async function geminiJson(userText: string): Promise<string | null> {
-  const model = process.env.GEMINI_MODEL || "gemini-1.5-flash";
+  const model = process.env.GEMINI_MODEL || "gemini-2.5-flash";
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${process.env.GEMINI_API_KEY}`;
-  const res = await fetch(url, {
+  const res = await fetchWithTimeout(url, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
@@ -187,7 +187,7 @@ async function geminiJson(userText: string): Promise<string | null> {
 
 async function openaiText(system: string, userPrompt: string, temperature: number): Promise<string | null> {
   const model = process.env.OPENAI_MODEL || "gpt-4o-mini";
-  const res = await fetch("https://api.openai.com/v1/chat/completions", {
+  const res = await fetchWithTimeout("https://api.openai.com/v1/chat/completions", {
     method: "POST",
     headers: { "Content-Type": "application/json", Authorization: `Bearer ${process.env.OPENAI_API_KEY}` },
     body: JSON.stringify({
@@ -206,7 +206,7 @@ async function openaiText(system: string, userPrompt: string, temperature: numbe
 
 async function openaiJson(userText: string): Promise<string | null> {
   const model = process.env.OPENAI_MODEL || "gpt-4o-mini";
-  const res = await fetch("https://api.openai.com/v1/chat/completions", {
+  const res = await fetchWithTimeout("https://api.openai.com/v1/chat/completions", {
     method: "POST",
     headers: { "Content-Type": "application/json", Authorization: `Bearer ${process.env.OPENAI_API_KEY}` },
     body: JSON.stringify({
@@ -222,6 +222,19 @@ async function openaiJson(userText: string): Promise<string | null> {
   if (!res.ok) throw new Error(`OpenAI ${res.status}: ${await safeText(res)}`);
   const data = await res.json();
   return data?.choices?.[0]?.message?.content ?? null;
+}
+
+/** LLM calls are bounded so a slow/hanging provider never stalls a chat turn. */
+const LLM_TIMEOUT_MS = 12000;
+
+async function fetchWithTimeout(url: string, options: RequestInit): Promise<Response> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), LLM_TIMEOUT_MS);
+  try {
+    return await fetch(url, { ...options, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 async function safeText(res: Response): Promise<string> {
